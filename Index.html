@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interest and EMI Calculator</title>
+<style>
+:root{--bg:#eef3f1;--card:#fff;--ink:#14302b;--mute:#566b66;--line:#cbd9d5;--si:#0f766e;--ci:#7c3aed;--emi:#b45309;--bad:#b91c1c;color-scheme:light}
+:root[data-theme=dark]{--bg:#0d1b19;--card:#152825;--ink:#e6f2ef;--mute:#9db5af;--line:#2c4641;--si:#2dd4bf;--ci:#a78bfa;--emi:#fbbf24;--bad:#fca5a5;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+body{font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink);padding:16px}
+main{max-width:920px;margin:auto;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font:700 1.5rem/1.2 Georgia,serif}
+h2{font-size:1rem}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.inputs{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+label{display:block;font-size:.9rem;color:var(--mute)}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 12px;min-width:0}
+input,select{width:100%}
+input[type=range]{padding:0;border:0;accent-color:var(--si);margin-top:8px}
+input[aria-invalid=true]{border-color:var(--bad)}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--si);outline-offset:2px}
+.row{display:flex;gap:8px}
+[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#error{color:var(--bad);min-height:1.5em}
+.cards{display:grid;gap:12px}
+.card{border-top:5px solid var(--c)}
+.big{font:700 1.7rem/1.3 Georgia,serif;color:var(--c);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px;font-size:.9rem}
+dd{text-align:right;overflow-wrap:anywhere}
+svg{width:100%;height:auto;display:block}
+svg text{fill:var(--ink);font-size:11px}
+summary{cursor:pointer;font-weight:600}
+.scroll{overflow:auto;max-height:360px;margin-top:10px}
+table{width:100%;border-collapse:collapse;font-size:.75rem;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:5px 4px;border-bottom:1px solid var(--line)}
+th{position:sticky;top:0;background:var(--card)}
+@media(min-width:700px){.inputs{grid-template-columns:repeat(2,minmax(0,1fr))}.cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Interest and EMI calculator</h1>
+  <button id="theme" type="button">Dark mode</button>
+</header>
+
+<section class="box inputs">
+  <div>
+    <label for="p">Principal amount (₹)</label>
+    <input id="p" type="number" inputmode="decimal" value="500000" min="1" max="1000000000">
+    <input id="pr" type="range" min="1000" max="10000000" step="1000" value="500000" aria-label="Principal slider">
+  </div>
+  <div>
+    <label for="r">Annual interest rate (%)</label>
+    <input id="r" type="number" inputmode="decimal" value="9" min="0" max="100" step="0.1">
+  </div>
+  <div>
+    <label for="t">Tenure</label>
+    <div class="row">
+      <input id="t" type="number" inputmode="decimal" value="5" min="0">
+      <button id="years" type="button" aria-pressed="true">Years</button>
+      <button id="months" type="button" aria-pressed="false">Months</button>
+    </div>
+  </div>
+  <div>
+    <label for="f">CI compounding frequency</label>
+    <select id="f">
+      <option value="1">Yearly</option>
+      <option value="2">Half-yearly</option>
+      <option value="4" selected>Quarterly</option>
+      <option value="12">Monthly</option>
+    </select>
+  </div>
+</section>
+
+<p id="error" role="alert"></p>
+<div id="results">
+  <section class="cards" id="cards" aria-live="polite"></section>
+</div>
+<section class="box" id="chartBox">
+  <h2>Total amount compared</h2>
+  <p style="font-size:.8rem;color:var(--mute)">Faded part is principal, solid part is interest.</p>
+  <svg id="chart" viewBox="0 0 320 156" role="img"></svg>
+</section>
+<details class="box" id="sched">
+  <summary>Monthly EMI breakdown</summary>
+  <div class="scroll"><table>
+    <thead><tr><th>Month</th><th>EMI</th><th>Interest</th><th>Principal</th><th>Balance</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+</details>
+<button id="copy" type="button">Copy Summary</button>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmt = new Intl.NumberFormat('en-IN', {style:'currency', currency:'INR', maximumFractionDigits:2});
+const inr = n => fmt.format(n);
+let unit = 'years', data = null;
+
+function read() {
+  const val = el => el.value.trim() === '' ? NaN : Number(el.value);
+  const P = val($('p')), R = val($('r')), T = val($('t'));
+  const exact = unit === 'years' ? T * 12 : T;
+  const m = Math.round(exact);
+  const checks = [
+    ['p', P > 0 && P <= 1e9, 'Enter a principal above 0, up to ₹100 crore.'],
+    ['r', R >= 0 && R <= 100, 'Enter a rate from 0 to 100%.'],
+    ['t', m >= 1 && m <= 600 && Math.abs(exact - m) < 0.001, 'Enter a tenure in whole months, from 1 month to 50 years.']
+  ];
+  let error = '';
+  for (const [id, ok, msg] of checks) {
+    $(id).setAttribute('aria-invalid', !ok);
+    if (!ok && !error) error = msg;
+  }
+  return {P, R, m, error};
+}
+
+function calculate({P, R, m}) {
+  const r = R / 100, t = m / 12, n = Number($('f').value), i = r / 12;
+  const si = P * r * t;
+  const ci = P * Math.expm1(n * t * Math.log1p(r / n));
+  const emi = i === 0 ? P / m : P * i / -Math.expm1(-m * Math.log1p(i));
+  const payable = emi * m;
+  return {P, R, m, i, si, ci, emi, payable, emiInt: Math.max(0, payable - P)};
+}
+
+function render() {
+  const input = read();
+  $('error').textContent = input.error;
+  const bad = Boolean(input.error);
+  for (const id of ['results','chartBox','sched']) $(id).hidden = bad;
+  $('copy').disabled = bad;
+  if (bad) { data = null; return; }
+  data = calculate(input);
+  const d = data;
+  const card = (name, color, big, rows) =>
+    `<article class="box card" style="--c:var(--${color})"><h2>${name}</h2><p class="big">${inr(big)}</p>
+     <dl>${rows.map(([k,v]) => `<dt>${k}</dt><dd>${inr(v)}</dd>`).join('')}</dl></article>`;
+  $('cards').innerHTML =
+    card('Simple interest', 'si', d.si, [['Total amount', d.P + d.si]]) +
+    card('Compound interest', 'ci', d.ci, [['Total amount', d.P + d.ci]]) +
+    card('Monthly EMI', 'emi', d.emi, [['Total interest', d.emiInt], ['Total payable', d.payable]]);
+  drawChart(d);
+  if ($('sched').open) drawSchedule();
+}
+
+function drawChart(d) {
+  const bars = [['SI','si',d.P + d.si], ['CI','ci',d.P + d.ci], ['EMI','emi',d.payable]];
+  const max = Math.max(...bars.map(b => b[2]));
+  $('chart').innerHTML = bars.map(([name, c, total], k) => {
+    const y = k * 52, w = total / max * 320, pw = Math.min(w, d.P / max * 320);
+    return `<text x="0" y="${y+14}">${name}: ${inr(total)}</text>
+      <rect x="0" y="${y+20}" width="${pw}" height="22" fill="var(--${c})" opacity=".4"/>
+      <rect x="${pw}" y="${y+20}" width="${w-pw}" height="22" fill="var(--${c})"/>`;
+  }).join('');
+  $('chart').setAttribute('aria-label', bars.map(b => `${b[0]} total ${inr(b[2])}`).join(', '));
+}
+
+function drawSchedule() {
+  if (!data) return;
+  let bal = data.P, html = '';
+  for (let k = 1; k <= data.m; k++) {
+    const interest = bal * data.i;
+    const principal = k === data.m ? bal : data.emi - interest;
+    bal = Math.max(0, bal - principal);
+    html += `<tr><td>${k}</td><td>${inr(principal + interest)}</td><td>${inr(interest)}</td><td>${inr(principal)}</td><td>${inr(bal)}</td></tr>`;
+  }
+  $('rows').innerHTML = html;
+}
+
+function setUnit(next) {
+  if (next === unit) return;
+  const v = Number($('t').value);
+  if ($('t').value !== '') $('t').value = +(next === 'months' ? v * 12 : v / 12).toFixed(4);
+  unit = next;
+  $('years').setAttribute('aria-pressed', unit === 'years');
+  $('months').setAttribute('aria-pressed', unit === 'months');
+  render();
+}
+
+function setTheme(mode) {
+  document.documentElement.dataset.theme = mode;
+  $('theme').textContent = mode === 'dark' ? 'Light mode' : 'Dark mode';
+}
+
+$('p').addEventListener('input', () => { $('pr').value = $('p').value; render(); });
+$('pr').addEventListener('input', () => { $('p').value = $('pr').value; render(); });
+for (const id of ['r','t','f']) $(id).addEventListener('input', render);
+$('years').onclick = () => setUnit('years');
+$('months').onclick = () => setUnit('months');
+$('sched').addEventListener('toggle', drawSchedule);
+
+$('theme').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  setTheme(next);
+  try { localStorage.setItem('theme', next); } catch {}
+};
+
+$('copy').onclick = async () => {
+  const d = data;
+  const text = [
+    `Principal: ${inr(d.P)}`,
+    `Rate: ${d.R}% a year, tenure: ${d.m} months`,
+    `Simple interest: ${inr(d.si)}, total ${inr(d.P + d.si)}`,
+    `Compound interest (${$('f').selectedOptions[0].text}): ${inr(d.ci)}, total ${inr(d.P + d.ci)}`,
+    `EMI: ${inr(d.emi)} a month, interest ${inr(d.emiInt)}, payable ${inr(d.payable)}`
+  ].join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    $('copy').textContent = 'Copied';
+  } catch {
+    $('copy').textContent = 'Copy failed. Try over HTTPS.';
+  }
+  setTimeout(() => $('copy').textContent = 'Copy Summary', 2000);
+};
+
+let saved;
+try { saved = localStorage.getItem('theme'); } catch {}
+setTheme(saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+render();
+</script>
+</body>
+</html>
